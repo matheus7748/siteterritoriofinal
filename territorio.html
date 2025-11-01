@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mapa do Território</title>
+    <style>
+        /* 1. Transição e Acessibilidade */
+        * {
+            transition: all 0.3s ease;
+            box-sizing: border-box; 
+        }
+        input:focus, button:focus, .tab-btn:focus {
+            outline: 2px solid #4a90e2; 
+            outline-offset: 2px;
+        }
+        
+        /* 2. Cursor Padrão */
+        .tab-btn, .quadra button, .logout, .reset-btn {
+            cursor: pointer;
+        }
+        
+        /* Estilos de Desktop (Padrão para telas grandes) */
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background-color: #f0f0f0;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            height: 100vh;
+            gap: 20px;
+            padding: 20px;
+            flex-direction: row;
+        }
+
+        .mapa {
+            flex: 2;
+            min-width: 400px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.2);
+            padding: 10px;
+            position: relative;
+        }
+
+        .mapa img {
+            max-width: 100%;
+            height: auto;
+            border-radius: 10px;
+        }
+
+        .painel {
+            flex: 1;
+            min-width: 350px;
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.2);
+        }
+        
+        .painel h2 { text-align: center; margin-bottom: 20px; }
+        .tabs-bairros { display: flex; justify-content: space-around; margin-bottom: 15px; border-bottom: 2px solid #ddd; }
+        .tab-btn { 
+            background: none; 
+            border: none; 
+            padding: 10px 15px; 
+            font-weight: bold; 
+            color: #555; 
+            border-bottom: 3px solid transparent; 
+        }
+        .tab-btn.active { color: #4a90e2; border-bottom: 3px solid #4a90e2; }
+        .quadra { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding: 8px; border-radius: 8px; background-color: #eee; }
+        .quadra span { font-weight: bold; }
+        .quadra button { border: none; padding: 6px 10px; border-radius: 6px; color: white; font-weight: bold; min-width: 120px; }
+        
+        /* Efeito Hover nos botões de quadra */
+        .quadra button:hover {
+            filter: brightness(110%);
+            transform: scale(1.02);
+        }
+
+        .btn-nao { background-color: red; }
+        .btn-meio { background-color: orange; }
+        .btn-sim { background-color: green; }
+        
+        /* Botões de Ação Final */
+        .logout { display: block; width: 100%; background-color: #444; color: white; border: none; padding: 10px; border-radius: 8px; margin-top: 20px; }
+        .logout:hover { background-color: #222; }
+        
+        .reset-btn {
+            display: block; 
+            width: 100%; 
+            background-color: #d9534f; /* Vermelho */
+            color: white; 
+            border: none; 
+            padding: 10px; 
+            border-radius: 8px; 
+            margin-top: 10px; 
+            font-weight: bold;
+        }
+        .reset-btn:hover { background-color: #c9302c; }
+        
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        
+        /* Estilo para a Notificação de Salvamento */
+        #salvarFeedback {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: green;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.3s, visibility 0.3s;
+            z-index: 1000;
+        }
+        #salvarFeedback.show {
+            opacity: 1;
+            visibility: visible;
+        }
+
+        /* 📱 MEDIA QUERY: AJUSTES PARA CELULAR (Telas menores que 768px) */
+        @media (max-width: 768px) {
+            body {
+                flex-direction: column; 
+                height: auto; 
+                padding: 10px;
+            }
+
+            .mapa, .painel {
+                min-width: 100%; 
+                margin-bottom: 15px;
+            }
+
+            .mapa img {
+                 max-height: 40vh; 
+                 object-fit: contain;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="mapa">
+        <img id="mapaImg" src="mapa.jpg" alt="Mapa do Território Geral"> 
+    </div>
+
+    <div class="painel">
+        <h2>🗺️ Quadras do Território</h2>
+        
+        <div class="tabs-bairros" id="tabsBairros"></div>
+        
+        <div id="conteudoBairros"></div>
+        
+        <button class="reset-btn" id="resetBtn" style="display: none;">Limpar Marcações do Bairro</button>
+        <button class="logout" id="logoutBtn">Sair</button>
+    </div>
+    
+    <div id="salvarFeedback">Salvo! (Instantâneo)</div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
+        import { getDatabase, ref, set, onValue, update } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-database.js";
+        import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
+
+        // SUAS CONFIGURAÇÕES FIREBASE
+        const firebaseConfig = {
+            apiKey: "AIzaSyCjSNz59SgzJwzqndzOJO4GRqHZ3-6abGM",
+            authDomain: "login-territorios.firebaseapp.com",
+            projectId: "login-territorios",
+            storageBucket: "login-territorios.firebasestorage.app",
+            messagingSenderId: "495689013315",
+            appId: "1:495689013315:web:c8b22bbf1fe9ad99779cf6",
+            measurementId: "G-P4YG93BTN6"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app); 
+        const auth = getAuth(app);    
+
+        // 🏘️ Definição dos Bairros e Quadras (COMPLETO)
+        const bairros = {
+            "Comercial (Centro)": 15,
+            "Comercial (Vila São Jorge)": 19,
+            "Vila Brasil": 20,
+            "Vila Iti": 13,
+            "Cinquentenário A": 4,
+            "Cinquentenário B": 6,
+            "Vila Mendes": 8,
+            "Vila Luso A": 11,
+            "Vila Luso B": 10,
+            "Vila Rainho": 11,
+            "São Domingos": 13,
+            "Jardim Planaltina": 19,
+            "São Bento": 8,
+            "Parque Alvorada A": 21,
+            "Parque Alvorada B": 15,
+            "Santa Mônica": 19,
+            "Sumaré": 17,
+            "Souza Reis": 18,
+            "Itapuã": 11,
+            "Itapura": 4,
+            "Pq. dos Resedás": 1,
+            "Vista Bonita A": 14,
+            "Vista Bonita B": 5,
+            "Vista Bonita C": 11,
+            "Vista Bonita D": 11
+        };
+
+        let quadrasPorBairro = {}; 
+        let bairroAtivoID = null; // Armazena o ID do bairro ativo para o botão de reset
+        
+        const mapaImgElement = document.getElementById("mapaImg");
+        const salvarFeedback = document.getElementById("salvarFeedback");
+        const resetBtn = document.getElementById("resetBtn");
+        const urlMapaGeral = mapaImgElement.src; 
+
+        // 🔄 FUNÇÃO DE FEEDBACK DE SALVAMENTO
+        let feedbackTimeout;
+        function mostrarFeedbackSalvo() {
+            clearTimeout(feedbackTimeout);
+            salvarFeedback.classList.add("show");
+            feedbackTimeout = setTimeout(() => {
+                salvarFeedback.classList.remove("show");
+            }, 2000); // 2 segundos de exibição
+        }
+        
+        // 🖼️ FUNÇÃO DE ATUALIZAÇÃO DA IMAGEM
+        function atualizarImagemMapa(quadraButton) {
+            const quadraURL = quadraButton.dataset.imgurl;
+
+            if (quadraURL) {
+                mapaImgElement.src = quadraURL;
+            } else {
+                mapaImgElement.src = urlMapaGeral; 
+            }
+        }
+        
+        // 🧹 FUNÇÃO DE LIMPEZA DE MARCAÇÕES (RESET)
+        async function limparMarcacoes(bairroID, nomeBairro) {
+            if (!confirm(`Tem certeza que deseja limpar TODAS as marcações do bairro ${nomeBairro}? Essa ação é irreversível no Firebase.`)) {
+                return;
+            }
+
+            const numQuadras = bairros[nomeBairro];
+            const updates = {};
+            
+            // Cria um objeto de updates definindo todas as quadras como "Não feita"
+            for (let i = 1; i <= numQuadras; i++) {
+                updates[`quadra${i}/status`] = "Não feita";
+            }
+
+            // Envia o objeto de updates para o Firebase
+            try {
+                const bairroRef = ref(db, `territorios/${bairroID}`);
+                await update(bairroRef, updates);
+                mostrarFeedbackSalvo(); 
+                alert(`Marcações do bairro ${nomeBairro} limpas com sucesso!`);
+            } catch (error) {
+                console.error("Erro ao limpar marcações:", error);
+                alert("Erro ao limpar marcações. Verifique sua conexão e permissões.");
+            }
+        }
+
+        // ➡️ FUNÇÃO PRINCIPAL: Carrega o painel e os dados do Firebase
+        function carregarPainel() {
+            const tabsBairros = document.getElementById("tabsBairros");
+            const conteudoBairros = document.getElementById("conteudoBairros");
+            
+            tabsBairros.innerHTML = "";
+            conteudoBairros.innerHTML = "";
+            quadrasPorBairro = {}; 
+
+            // 1. Cria as abas e os containers de conteúdo
+            Object.keys(bairros).forEach((nomeBairro, index) => {
+                const numQuadras = bairros[nomeBairro];
+                // Cria um ID simples para o Firebase (ex: ComercialCentro)
+                const bairroID = nomeBairro.replace(/[^a-zA-Z0-9]/g, ''); 
+
+                const tabBtn = document.createElement("button");
+                tabBtn.textContent = nomeBairro;
+                tabBtn.classList.add("tab-btn");
+                tabBtn.dataset.bairro = bairroID;
+                tabBtn.dataset.nomeCompleto = nomeBairro; // Guarda o nome completo
+                tabsBairros.appendChild(tabBtn);
+
+                const tabContent = document.createElement("div");
+                tabContent.classList.add("tab-content");
+                tabContent.id = `content-${bairroID}`;
+                conteudoBairros.appendChild(tabContent);
+                
+                quadrasPorBairro[nomeBairro] = {}; 
+
+                // 2. Cria as quadras e adiciona o Listener
+                for (let i = 1; i <= numQuadras; i++) {
+                    const div = document.createElement("div");
+                    div.classList.add("quadra");
+
+                    const nome = document.createElement("span");
+                    let nomeQuadra = `Quadra ${i}`;
+                    
+                    /* ⚠️ PERSONALIZAÇÃO DE NOME: Parque Alvorada A (CDHU/CEU) ⚠️ */
+                    if (nomeBairro === "Parque Alvorada A") {
+                        if (i === 20) {
+                            nomeQuadra = "CDHU";
+                        } else if (i === 21) {
+                            nomeQuadra = "CEU";
+                        }
+                    }
+                    nome.textContent = nomeQuadra;
+
+                    const btn = document.createElement("button");
+                    btn.textContent = "Não feita";
+                    btn.classList.add("btn-nao");
+                    
+                    // PREPARAÇÃO PARA AS FOTOS: Define o caminho da imagem
+                    btn.dataset.imgurl = `/sitesal-ov5/images/${bairroID}/quadra${i}.jpg`; 
+
+                    div.appendChild(nome);
+                    div.appendChild(btn);
+                    tabContent.appendChild(div);
+                    
+                    quadrasPorBairro[nomeBairro][i] = btn; 
+
+                    // 3. 🔁 Evento de Clique e Salvamento
+                    btn.addEventListener("click", () => {
+                        let novoStatus;
+                        
+                        if (btn.textContent === "Não feita") {
+                            novoStatus = "Em andamento";
+                        } else if (btn.textContent === "Em andamento") {
+                            novoStatus = "Concluída";
+                        } else {
+                            novoStatus = "Não feita";
+                        }
+                        
+                        const quadraRef = ref(db, `territorios/${bairroID}/quadra${i}`);
+                        set(quadraRef, { status: novoStatus })
+                            .then(() => {
+                                mostrarFeedbackSalvo();
+                            });
+                    });
+                    
+                    // 4. 🖼️ Evento de Hover (Passar o mouse) para Mudar a Foto
+                    btn.addEventListener("mouseenter", () => atualizarImagemMapa(btn));
+                    btn.addEventListener("mouseleave", () => mapaImgElement.src = urlMapaGeral);
+                }
+
+                if (index === 0) {
+                    tabBtn.classList.add("active");
+                    tabContent.classList.add("active");
+                    bairroAtivoID = bairroID;
+                    resetBtn.style.display = 'block';
+                }
+            });
+
+            // 5. Lógica de Troca de Abas
+            tabsBairros.addEventListener("click", (e) => {
+                if (e.target.classList.contains("tab-btn")) {
+                    const targetBairro = e.target.dataset.bairro;
+                    
+                    document.querySelectorAll(".tab-btn").forEach(btn => btn.classList.remove("active"));
+                    document.querySelectorAll(".tab-content").forEach(content => content.classList.remove("active"));
+                    
+                    e.target.classList.add("active");
+                    document.getElementById(`content-${targetBairro}`).classList.add("active");
+                    
+                    bairroAtivoID = targetBairro; // Atualiza o bairro ativo
+                    mapaImgElement.src = urlMapaGeral; 
+                }
+            });
+            
+            // 6. Configura o botão de Reset
+            resetBtn.addEventListener('click', () => {
+                const btnAtivo = document.querySelector(`.tab-btn.active`);
+                if (btnAtivo) {
+                    const id = btnAtivo.dataset.bairro;
+                    const nome = btnAtivo.dataset.nomeCompleto;
+                    limparMarcacoes(id, nome);
+                }
+            });
+
+            // 7. 🔄 Atualiza em tempo real para todos
+            const geralRef = ref(db, "territorios");
+            onValue(geralRef, (snapshot) => {
+                const dadosGerais = snapshot.val() || {};
+                
+                Object.keys(bairros).forEach(nomeBairro => {
+                    const bairroID = nomeBairro.replace(/[^a-zA-Z0-9]/g, '');
+                    const dadosBairro = dadosGerais[bairroID] || {};
+                    
+                    for (let i = 1; i <= bairros[nomeBairro]; i++) {
+                        const status = dadosBairro[`quadra${i}`]?.status || "Não feita"; 
+                        const btn = quadrasPorBairro[nomeBairro][i];
+                        
+                        if (btn) {
+                            if (status === "Não feita") {
+                                btn.textContent = "Não feita";
+                                btn.className = "btn-nao";
+                            } else if (status === "Em andamento") {
+                                btn.textContent = "Em andamento";
+                                btn.className = "btn-meio";
+                            } else if (status === "Concluída") {
+                                btn.textContent = "Concluída";
+                                btn.className = "btn-sim";
+                            }
+                        }
+                    }
+                });
+            });
+        }
+
+
+        // 🔒 VERIFICAÇÃO DE AUTENTICAÇÃO
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                carregarPainel();
+            } else {
+                window.location.href = "/sitesal-ov5/index.html"; 
+            }
+        });
+
+        // 🚪 Logout
+        document.getElementById("logoutBtn").addEventListener("click", async () => {
+          await signOut(auth);
+        });
+
+    </script>
+
+</body>
+</html>
